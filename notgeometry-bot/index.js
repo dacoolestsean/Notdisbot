@@ -292,4 +292,19 @@ async function startBot() {
   }
 }
 
+const app = express();
+
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    status: "ok",
+    discord: client.isReady() ? "ready" : "connecting"
+  });
+});
+
+const PORT = process.env.PORT || 3000;
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Health server running on port ${PORT}`);
+});
+
 startBot();
