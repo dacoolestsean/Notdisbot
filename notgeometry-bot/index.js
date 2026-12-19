@@ -18,6 +18,8 @@ const {
   SlashCommandBuilder
 } = require("discord.js");
 
+const { removeSponsoredFooter } = require("./sponsor-filter");
+
 // ==========================================
 // CONFIGURATION
 // ==========================================
@@ -125,31 +127,6 @@ function getSafetyIdentifier(userId) {
   return createHash("sha256")
     .update(`${salt}:${userId}`)
     .digest("hex");
-}
-
-// ==========================================
-// SPONSOR FILTER
-// ==========================================
-
-function removeSponsoredFooter(answer, userText = "") {
-  // Preserve promotional information when explicitly requested.
-  const explicitlyRequested =
-    /\b(sponsor(?:ed)?|advertisement|kado discord|discord invite|invite link)\b/i
-      .test(userText);
-
-  if (explicitlyRequested) return answer;
-
-  // Remove an unsolicited Kado-sponsored footer at the end.
-  const sponsorPattern =
-    /(?:\r?\n){1,}\s*(?:—\s*)?Sponsored by Kado\b[\s\S]*$/i;
-
-  const cleaned = answer.replace(sponsorPattern, "").trim();
-
-  if (cleaned !== answer.trim()) {
-    console.log("Removed unsolicited Kado sponsored footer.");
-  }
-
-  return cleaned || answer.trim();
 }
 
 // ==========================================
@@ -418,7 +395,7 @@ Reply in Discord-friendly plain text.`;
     throw new Error(ERROR_TEXT.empty);
   }
 
-  answer = removeSponsoredFooter(answer, userText);
+  answer = removeSponsoredFooter(answer);
 
   histories[userId] = [
     ...history,
