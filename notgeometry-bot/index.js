@@ -23,36 +23,20 @@ const {
 // ==========================================
 
 const ERROR_TEXT = {
-  missingEnv: name =>
-    `B-BAKA! The ${name} environment variable is missing! Fix the configuration! 💢`,
-
-  timeout:
-    "Ugh! You're making me wait! The request timed out! Try again later! 😤",
-
-  network:
-    "H-Hey! I can't reach the API right now! Check the connection, dummy! 💢",
-
-  api:
-    "N-Nani?! The API rejected my request! Something went wrong! 😭",
-
-  image:
-    "I-I couldn't process that image! Check its format and try again! 😤",
-
-  empty:
-    "I tried to answer, but got nothing back! Don't just stare at me! 😒",
-
-  generic:
-    "Something went wrong! It's not like I wanted to fail! Try again, B-BAKA! 💢",
-
-  command:
-    "Hmph! I couldn't process that command! Try again, dummy! 😤"
+  timeout: "Ugh! The request timed out! I can't wait forever, BAKA! 😤",
+  network: "H-Hey! I can't reach the API! Check the connection! 💢",
+  api: "N-Nani?! The API rejected my request! Try again later! 😭",
+  image: "I couldn't process that image! Check its format or size! 😤",
+  empty: "I tried to answer, but got nothing back! MOU! 😒",
+  generic: "Something went wrong! It's not my fault! 💢",
+  command: "I couldn't process that command! Try again, dummy!"
 };
 
 const required = ["DISCORD_TOKEN", "CLIENT_ID", "KADO_API_KEY"];
 
 for (const name of required) {
   if (!process.env[name]) {
-    console.error(ERROR_TEXT.missingEnv(name));
+    console.error(`Missing environment variable: ${name}`);
     process.exit(1);
   }
 }
@@ -71,7 +55,7 @@ const MAX_IMAGE_BYTES = 900 * 1024;
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 // ==========================================
-// DISCORD COMMANDS
+// SLASH COMMANDS
 // ==========================================
 
 const commands = [
@@ -83,8 +67,7 @@ const commands = [
     .setName("personality")
     .setDescription("Change my personality")
     .addStringOption(option =>
-      option
-        .setName("text")
+      option.setName("text")
         .setDescription("New personality")
         .setRequired(true)
         .setMaxLength(1500)
@@ -98,21 +81,6 @@ const commands = [
     .setName("reset")
     .setDescription("Clear your conversation memory")
 ].map(command => command.toJSON());
-
-async function registerCommands() {
-  const rest = new REST({ version: "10" })
-    .setToken(process.env.DISCORD_TOKEN);
-
-  const route = process.env.GUILD_ID
-    ? Routes.applicationGuildCommands(
-        process.env.CLIENT_ID,
-        process.env.GUILD_ID
-      )
-    : Routes.applicationCommands(process.env.CLIENT_ID);
-
-  await rest.put(route, { body: commands });
-  console.log("Slash commands registered!");
-}
 
 // ==========================================
 // DISCORD CLIENT
@@ -148,16 +116,40 @@ let histories = readJson(HISTORY_FILE, {});
 let settings = readJson(SETTINGS_FILE, {
   personality:
     process.env.PERSONALITY ||
-    "You are a helpful, playful tsundere assistant. Be kind, concise, and useful."
+    "You are a helpful, playful tsundere assistant. Be kind, concise, funny, and useful."
 });
 
 function getSafetyIdentifier(userId) {
-  const salt =
-    process.env.SAFETY_ID_SALT || "kado-discord-bot-v1";
+  const salt = process.env.SAFETY_ID_SALT || "kado-discord-bot-v1";
 
   return createHash("sha256")
     .update(`${salt}:${userId}`)
     .digest("hex");
+}
+
+// ==========================================
+// SPONSOR FILTER
+// ==========================================
+
+function removeSponsoredFooter(answer, userText = "") {
+  // Preserve promotional information when explicitly requested.
+  const explicitlyRequested =
+    /\b(sponsor(?:ed)?|advertisement|kado discord|discord invite|invite link)\b/i
+      .test(userText);
+
+  if (explicitlyRequested) return answer;
+
+  // Remove an unsolicited Kado-sponsored footer at the end.
+  const sponsorPattern =
+    /(?:\r?\n){1,}\s*(?:—\s*)?Sponsored by Kado\b[\s\S]*$/i;
+
+  const cleaned = answer.replace(sponsorPattern, "").trim();
+
+  if (cleaned !== answer.trim()) {
+    console.log("Removed unsolicited Kado sponsored footer.");
+  }
+
+  return cleaned || answer.trim();
 }
 
 // ==========================================
@@ -275,10 +267,7 @@ function extractCodeFile(answer) {
 
   let extension = extensions[language];
 
-  if (
-    !extension &&
-    /<!doctype\s+html|<html[\s>]/i.test(code)
-  ) {
+  if (!extension && /<!doctype\s+html|<html[\s>]/i.test(code)) {
     extension = "html";
   }
 
@@ -288,9 +277,7 @@ function extractCodeFile(answer) {
 
   if (buffer.length > MAX_FILE_SIZE) return null;
 
-  const botName = (
-    process.env.BOT_NAME || "notgeometry"
-  )
+  const botName = (process.env.BOT_NAME || "notgeometry")
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, "") || "bot";
 
@@ -301,19 +288,12 @@ function extractCodeFile(answer) {
 }
 
 // ==========================================
-// AI RESPONSE GENERATION
+// AI RESPONSE
 // ==========================================
 
-async function generateReply(
-  userId,
-  userName,
-  userText,
-  imageParts = []
-) {
+async function generateReply(userId, userName, userText, imageParts = []) {
   const history = (
-    Array.isArray(histories[userId])
-      ? histories[userId]
-      : []
+    Array.isArray(histories[userId]) ? histories[userId] : []
   ).filter(message =>
     message &&
     ["user", "assistant"].includes(message.role) &&
@@ -328,27 +308,31 @@ CURRENT DISCORD USER:
 Name: ${userName}
 Discord User ID: ${userId}
 
-USER IDENTITY RULES:
+USER IDENTITY:
 - Recognize the current user's Discord name.
-- Address them by name when appropriate.
-- Each Discord user has a separate conversation history.
+- Each user has a separate conversation history.
 - Never confuse different users.
-- Never attribute another user's messages to this user.
 
-LANGUAGE RULES:
+LANGUAGE:
 - Reply in English unless explicitly asked otherwise.
 
 IMAGE RULES:
-- If an image is attached, inspect its actual contents.
-- Describe only things you can reasonably identify.
+- Inspect attached images when provided.
+- Describe only what you can identify.
 - Never pretend to have seen an image you did not receive.
-- If the image is unclear, say so.
-- Follow the user's question about the image.
+- Admit when an image is unclear.
+
+SPONSOR AND ADVERTISEMENT RULES:
+- Do not append unsolicited advertisements.
+- Do not add sponsored footers to normal answers.
+- Do not randomly promote Kado or its Discord community.
+- Only discuss sponsorships when the user asks about them.
+- Answer the actual question instead of turning replies into advertisements.
 
 CODE RULES:
 - Put complete code in fenced code blocks.
 - Always specify the programming language.
-- For HTML websites, use a fenced html code block.
+- For HTML websites, use fenced html code blocks.
 - Supported code blocks may be sent as file attachments.
 
 Reply in Discord-friendly plain text.`;
@@ -364,23 +348,13 @@ Reply in Discord-friendly plain text.`;
     : userText;
 
   const messages = [
-    {
-      role: "system",
-      content: systemPrompt
-    },
+    { role: "system", content: systemPrompt },
     ...(imageParts.length ? history.slice(-6) : history),
-    {
-      role: "user",
-      content: userContent
-    }
+    { role: "user", content: userContent }
   ];
 
   const controller = new AbortController();
-
-  const timeout = setTimeout(
-    () => controller.abort(),
-    60000
-  );
+  const timeout = setTimeout(() => controller.abort(), 60000);
 
   let response;
   let body;
@@ -388,20 +362,17 @@ Reply in Discord-friendly plain text.`;
   try {
     response = await fetch(API_URL, {
       method: "POST",
-
       headers: {
         Authorization: `Bearer ${process.env.KADO_API_KEY}`,
         "Content-Type": "application/json",
         Accept: "application/json"
       },
-
       body: JSON.stringify({
         model: process.env.KADO_MODEL || "kado",
         safety_identifier: getSafetyIdentifier(userId),
         messages,
         max_tokens: 3000
       }),
-
       signal: controller.signal
     });
 
@@ -412,7 +383,7 @@ Reply in Discord-friendly plain text.`;
       throw new Error(ERROR_TEXT.timeout);
     }
 
-    console.error("Network error:", error);
+    console.error("Kado network error:", error);
     throw new Error(ERROR_TEXT.network);
 
   } finally {
@@ -432,11 +403,22 @@ Reply in Discord-friendly plain text.`;
     throw new Error(ERROR_TEXT.api);
   }
 
-  const answer = data?.choices?.[0]?.message?.content;
+  const rawAnswer = data?.choices?.[0]?.message?.content;
 
-  if (typeof answer !== "string" || !answer.trim()) {
+  let answer = typeof rawAnswer === "string"
+    ? rawAnswer
+    : Array.isArray(rawAnswer)
+      ? rawAnswer
+          .filter(part => part.type === "text")
+          .map(part => part.text || "")
+          .join("\n")
+      : "";
+
+  if (!answer.trim()) {
     throw new Error(ERROR_TEXT.empty);
   }
+
+  answer = removeSponsoredFooter(answer, userText);
 
   histories[userId] = [
     ...history,
@@ -457,16 +439,13 @@ Reply in Discord-friendly plain text.`;
 }
 
 // ==========================================
-// DISCORD MESSAGE HANDLER
+// MESSAGE HANDLER
 // ==========================================
 
 client.on(Events.MessageCreate, async message => {
   if (message.author.bot || !message.guild) return;
 
-  if (
-    !client.user ||
-    !message.mentions.users.has(client.user.id)
-  ) {
+  if (!client.user || !message.mentions.users.has(client.user.id)) {
     return;
   }
 
@@ -514,19 +493,16 @@ client.on(Events.MessageCreate, async message => {
           explanation ||
           "H-Hmph! Here's your file. Don't lose it, B-BAKA!"
         ).slice(0, 1900),
-
         files: [
           new AttachmentBuilder(codeFile.buffer, {
             name: codeFile.name
           })
         ],
-
         allowedMentions: { repliedUser: false }
       });
 
     } else {
-      const chunks =
-        answer.match(/[\s\S]{1,1900}/g) ||
+      const chunks = answer.match(/[\s\S]{1,1900}/g) ||
         ["(Empty response)"];
 
       await message.reply({
@@ -569,7 +545,6 @@ client.on(Events.InteractionCreate, async interaction => {
           "• /help displays this message.",
           "• Ask me for code to receive supported files."
         ].join("\n"),
-
         flags: MessageFlags.Ephemeral
       });
 
@@ -607,7 +582,6 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (interaction.commandName === "reset") {
       delete histories[interaction.user.id];
-
       writeJson(HISTORY_FILE, histories);
 
       await interaction.reply({
@@ -643,14 +617,28 @@ client.on(Events.Error, error => {
 });
 
 // ==========================================
-// START BOT
+// STARTUP
 // ==========================================
+
+async function registerCommands() {
+  const rest = new REST({ version: "10" })
+    .setToken(process.env.DISCORD_TOKEN);
+
+  const route = process.env.GUILD_ID
+    ? Routes.applicationGuildCommands(
+        process.env.CLIENT_ID,
+        process.env.GUILD_ID
+      )
+    : Routes.applicationCommands(process.env.CLIENT_ID);
+
+  await rest.put(route, { body: commands });
+  console.log("Slash commands registered!");
+}
 
 async function startBot() {
   try {
     await registerCommands();
     await client.login(process.env.DISCORD_TOKEN);
-
   } catch (error) {
     console.error("Startup failed:", error);
     process.exit(1);
